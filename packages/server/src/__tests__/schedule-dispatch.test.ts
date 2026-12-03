@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   RUNTIME_CAPABILITY,
   type SessionMessageDeliveryRequestV3,
@@ -18,6 +18,7 @@ import {
   users,
 } from "../db/schema/index.js";
 import { type RuntimeDispatchAdmission, RuntimeDomainRequestError } from "../runtime/runtime-domain-owner.js";
+import { derivePrincipal } from "../runtime-credentials/gateway-principal.js";
 import { DatabaseAgentOwnerResolver } from "../services/agents/index.js";
 import { disableImBindingInTransaction } from "../services/im-bindings/disable-im-binding.js";
 import {
@@ -332,6 +333,43 @@ async function messageRow(messageId: string) {
   const [row] = await db.database.select().from(sessionMessages).where(eq(sessionMessages.id, messageId));
   return row;
 }
+
+describe("signed principal of a claimed occurrence", () => {
+  it("carries sha256(schedule.prompt) of the claimed run; an edit changes only later claims", async () => {
+    const seed = await seedStack();
+    const stack = makeStack(seed);
+    const hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+    const rule = {
+      kind: "every",
+      intervalSeconds: 60,
+      anchorAt: new Date(T0.getTime() - 60_000).toISOString(),
+    } as const;
+    const prompt = "Pause ad set 1 if CPA > 5 \u2014 \u5468\u62a5";
+    const row = await insertSchedule(seed, { schedule: rule, nextTriggerAt: T0, prompt });
+    const principalOf = (messageId: string) =>
+      derivePrincipal(db.database, {
+        sessionId: seed.targetSessionId,
+        source: { kind: "session-message", messageId },
+      });
+
+    const first = await claimOf(stack, row.id);
+    if (first.kind !== "claimed") throw new Error(`expected a claim, got ${first.kind}`);
+    const firstPrincipal = await principalOf(first.snapshot.messageId);
+    expect(firstPrincipal.kind).toBe("scheduled");
+    expect(firstPrincipal.schedule_id).toBe(row.id);
+    expect(firstPrincipal.schedule_prompt_sha256).toBe(hex(prompt));
+
+    // Edit the prompt after the claim: the claimed message keeps the old prompt and hash.
+    const edited = `${prompt} (edited)`;
+    await db.database.update(agentSchedules).set({ prompt: edited }).where(eq(agentSchedules.id, row.id));
+    expect((await principalOf(first.snapshot.messageId)).schedule_prompt_sha256).toBe(hex(prompt));
+
+    currentTime = new Date(T0.getTime() + 60_000);
+    const second = await claimOf(stack, row.id);
+    if (second.kind !== "claimed") throw new Error(`expected a claim, got ${second.kind}`);
+    expect((await principalOf(second.snapshot.messageId)).schedule_prompt_sha256).toBe(hex(edited));
+  });
+});
 
 describe("schedule claim window and clock (D02, D04)", () => {
   it("claims exactly inside the inclusive 30s window and skips past it", async () => {

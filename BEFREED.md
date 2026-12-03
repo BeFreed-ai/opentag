@@ -90,13 +90,15 @@ ambient, else `direct`. A scheduled session message maps to `scheduled` with the
 creator resolved from its recorded task source, an agent-sent session message to `agent`, a validation run to `system`,
 anything else or any failed lookup to `unknown`. It never throws.
 
-`principal.thread` (S4, added after `0.1.5-befreed.9`): `string | null`, always the last key of the `principal` object, so the
+`principal.thread` (S4, added after `0.1.5-befreed.9`): `string | null`, added after the original keys of the `principal` object, so the
 existing keys keep their order and the signing string format is unchanged. For a `human` principal on Slack it is the thread
 root `ts` a reply to the turn's triggering message belongs under: the root delivery's message `thread_key` (its `thread_ts`) when
 the message is inside a thread, else the message's own `ts` (its `external_message_id`), so a reply starts a thread under it. It
 is `null` for every other principal (scheduled, agent, system, unknown, Feishu). Like `channel`, it comes from the turn's root
 delivery only. **Compatibility:** a verifier that requires the principal's key set to equal a fixed list rejects a statement with
 this extra key, so the verifier must be deployed first (accepting `thread` as optional) and this Server second.
+
+`principal.schedule_prompt_sha256` (S4, added after `0.1.5-befreed.10`): `string | null`, added after `thread` in the `principal` object, so the existing keys keep their order and the signing string format is unchanged. For a `scheduled` principal it is the lowercase hex sha256 (UTF-8) of the prompt text that run's session message was dispatched with: the message's `content_hash`, which the scheduler writes when it claims the occurrence (`sha256(schedule.prompt)`). It is not re-read from the schedule later. It covers the prompt text only, not the schedule name or other metadata the client adds to the turn. It is `null` for every other principal. It is inside the signed principal like `schedule_id`. Pause/resume do not touch the prompt, so the hash stays the same; editing the prompt changes the hash of every occurrence claimed after the edit. An occurrence already claimed before an edit keeps the old prompt and the old hash, so a verifier that binds an authorization to a hash stops matching from the next claimed run on, not instantly. **Compatibility:** a verifier that requires the principal's key set to equal a fixed list rejects a statement with this extra key (every turn, not only scheduled ones, because the key is always present), so the verifier must be deployed first (accepting `schedule_prompt_sha256` as optional) and this Server second.
 
 Keys: `OPENTAG_GATEWAY_PRINCIPAL_KEYS` (JSON object, key id to secret; each secret at least 32 bytes, used as its UTF-8 bytes;
 key ids are 1-64 of `A-Za-z0-9_-`) and `OPENTAG_GATEWAY_PRINCIPAL_KEY_ID` (the id to sign with). Both unset means no key: the

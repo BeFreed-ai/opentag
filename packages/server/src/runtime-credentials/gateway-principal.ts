@@ -81,9 +81,17 @@ export interface GatewayPrincipal {
   /**
    * Slack only, human turns only: the thread root ts a reply to the triggering message belongs under
    * (the message's `thread_ts` when it is in a thread, else its own ts). `null` for every other principal.
-   * Always the last key of the statement's principal, so the existing keys keep their order.
+   * Added after the original keys, so they keep their order.
    */
   thread: string | null;
+  /**
+   * Scheduled turns only: the lowercase hex sha256 (UTF-8) of the prompt text this run's message was dispatched
+   * with: the message's `content_hash`, written when the occurrence was claimed, not re-read from the schedule
+   * later. It covers the prompt text only, not the schedule name or other metadata the client adds. An
+   * occurrence claimed before a prompt edit keeps the old prompt and hash; the next claim carries the new one.
+   * `null` for every other principal. Added after `thread`, so the existing keys keep their order.
+   */
+  schedule_prompt_sha256: string | null;
 }
 
 function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
@@ -99,6 +107,7 @@ function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
     via_session: null,
     creator: null,
     thread: null,
+    schedule_prompt_sha256: null,
   };
 }
 
@@ -253,6 +262,7 @@ async function derive(
       .select({
         sourceSessionId: sessionMessages.sourceSessionId,
         scheduledOrigin: sessionMessages.scheduledOrigin,
+        contentHash: sessionMessages.contentHash,
         userTaskSource: sessionMessages.userTaskSource,
       })
       .from(sessionMessages)
@@ -263,6 +273,7 @@ async function derive(
       return {
         ...emptyPrincipal("scheduled"),
         schedule_id: message.scheduledOrigin.scheduleId,
+        schedule_prompt_sha256: message.contentHash,
         creator: await deriveCreator(database, message.userTaskSource),
       };
     }
