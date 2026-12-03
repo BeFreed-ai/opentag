@@ -1,7 +1,7 @@
 # OpenTag 的 BeFreed 分叉
 
 > Canonical source: [BEFREED.md](./BEFREED.md)
-> Last synced with: 2026-11-27
+> Last synced with: 2026-12-03
 
 本仓库是 `BeFreed-ai/opentag`，即 `first-tree-ai/opentag`（Apache-2.0）的分叉。它**不是**上游正式发布版，也不得以上游产品的名义呈现（见 `NOTICE`）。我们的工作绝不在上游仓库开 PR、issue 或评论；所有改动先落在本仓库。
 
@@ -44,6 +44,8 @@ S2 复用上游代码处理所有规则：`ScheduleService.createForAgent` 校�
 对标记过的服务器，每个 `tools/call` 请求带四个请求头（`X-Opentag-Principal`、`-Key`、`-Timestamp`、`-Signature`）：base64url 的 JSON 声明（account、agent、execution、每次新生成的 `call` uuid、tool、`iat` 和 `principal`）、密钥 id、时间戳，以及 `v1=` 加上对 `keyId.timestamp.principalB64.sha256(请求体原始字节)` 的小写十六进制 HMAC-SHA256。哈希在传输层（`mcp-transport.ts` 的 `applyBodySignature`）对交给 fetcher 的那个字符串计算，所以就是线上实际发送的字节；协议版本重试的请求体不同，会用自己的 `call` id 重新签名。只签 `tools/call`（不签 `initialize`、通知、`tools/list` 和探测）。
 
 `principal` 只由执行记录和现有数据表推导（`derivePrincipal`），每次 `tools/call` 都重新推导（契约 v1.1）。delivery 按整个回合判断：根 delivery 加上同一 session 里所有 steer 目标是该根的 delivery（批量成员和之后的 steer，也包括仍指向"指向根的那条 steer"的成员）。只有回合内每条消息都是真人、作者 id 相同且在同一个 IM 绑定上才是 `human`；出现第二个作者、机器人或系统作者、或缺行，就是 `unknown`，且 `user` 和 `team` 为 null。`shared_channel`：任一消息为 true 则 true，否则任一消息没说则 null，否则 false；`attention`：回合内任一 delivery 为 ambient 则 `ambient`，否则 `direct`。定时的 session 消息对应 `scheduled`，创建者从它记录的任务来源里解析，agent 发来的 session 消息对应 `agent`，validation 对应 `system`，其余情况或任何查询失败都是 `unknown`。它从不抛错。
+
+`principal.thread`（S4，`0.1.5-befreed.9` 之后新增）：`string | null`，永远是 `principal` 对象的最后一个键，所以已有键的顺序和签名串格式都不变。对 Slack 上的 `human` 主体，它是"回复触发消息应当挂在其下的线程根 `ts`"：触发消息在线程里时取根 delivery 的消息 `thread_key`（即它的 `thread_ts`），否则取该消息自己的 `ts`（即 `external_message_id`），这样回复会在它下面开一个线程。其他主体（定时、agent、系统、unknown、飞书）一律为 `null`。和 `channel` 一样，只取该回合的根 delivery。**兼容性：** 要求主体键集合必须与固定清单完全相等的验证方，会拒绝多出这个键的声明，所以必须先部署验证方（把 `thread` 作为可选键接受），再部署本服务器。
 
 密钥：`OPENTAG_GATEWAY_PRINCIPAL_KEYS`（JSON 对象，密钥 id 对应密钥；每个密钥至少 32 字节，按其 UTF-8 字节使用；密钥 id 为 1-64 个 `A-Za-z0-9_-` 字符）和 `OPENTAG_GATEWAY_PRINCIPAL_KEY_ID`（用哪个 id 签名）。两个都不设表示没有密钥：服务器照常启动，对标记服务器的每次调用都以固定错误失败（失败即关闭），不会向上游发任何东西，也绝不会不签名发送。只设了一半或格式错误会让服务器在启动时停止。轮换方式：两边都加上新密钥，切换 `KEY_ID`，再在验证方删除旧密钥。
 

@@ -90,6 +90,14 @@ ambient, else `direct`. A scheduled session message maps to `scheduled` with the
 creator resolved from its recorded task source, an agent-sent session message to `agent`, a validation run to `system`,
 anything else or any failed lookup to `unknown`. It never throws.
 
+`principal.thread` (S4, added after `0.1.5-befreed.9`): `string | null`, always the last key of the `principal` object, so the
+existing keys keep their order and the signing string format is unchanged. For a `human` principal on Slack it is the thread
+root `ts` a reply to the turn's triggering message belongs under: the root delivery's message `thread_key` (its `thread_ts`) when
+the message is inside a thread, else the message's own `ts` (its `external_message_id`), so a reply starts a thread under it. It
+is `null` for every other principal (scheduled, agent, system, unknown, Feishu). Like `channel`, it comes from the turn's root
+delivery only. **Compatibility:** a verifier that requires the principal's key set to equal a fixed list rejects a statement with
+this extra key, so the verifier must be deployed first (accepting `thread` as optional) and this Server second.
+
 Keys: `OPENTAG_GATEWAY_PRINCIPAL_KEYS` (JSON object, key id to secret; each secret at least 32 bytes, used as its UTF-8 bytes;
 key ids are 1-64 of `A-Za-z0-9_-`) and `OPENTAG_GATEWAY_PRINCIPAL_KEY_ID` (the id to sign with). Both unset means no key: the
 Server starts and every call to a marked server fails closed with a fixed error, nothing is sent upstream, and it is never

@@ -97,6 +97,7 @@ async function seedDelivery(
     /** Make this delivery a batch member / steer of the given root, as the worker stamps it. */
     steerTarget?: string;
     bindingId?: string;
+    threadKey?: string;
   } = {},
 ) {
   const messageId = randomUUID();
@@ -109,6 +110,7 @@ async function seedDelivery(
     providerRevisionKey: "1",
     operation: "created",
     direction: "inbound",
+    threadKey: options.threadKey ?? null,
     authorKind: options.authorKind ?? "human",
     authorExternalId: options.author ?? "U-AUTHOR",
     content: { version: 1, fallbackText: "hello", blocks: [], truncated: false },
@@ -134,7 +136,7 @@ function deliverySource(deliveryId: string) {
 describe("derivePrincipal", () => {
   it("names the human whose message the delivery belongs to", async () => {
     const ws = await seedWorkspace();
-    const { deliveryId } = await seedDelivery(ws, { author: "U-ALICE", channel: "C-ROOM" });
+    const { deliveryId, messageId } = await seedDelivery(ws, { author: "U-ALICE", channel: "C-ROOM" });
     const principal = await derivePrincipal(db.database, {
       sessionId: ws.sessionId,
       source: deliverySource(deliveryId),
@@ -150,6 +152,7 @@ describe("derivePrincipal", () => {
       schedule_id: null,
       via_session: null,
       creator: null,
+      thread: `m-${messageId}`,
     });
   });
 
@@ -166,6 +169,50 @@ describe("derivePrincipal", () => {
     });
     expect(principal.kind).toBe("human");
     expect(principal.shared_channel).toBe(expected);
+  });
+
+  it("thread: a message in a thread gives the thread root, a top-level message gives its own ts", async () => {
+    const ws = await seedWorkspace();
+    const inThread = await seedDelivery(ws, { threadKey: "1700000000.000100" });
+    const topLevel = await seedDelivery(ws);
+    const derive = (deliveryId: string) =>
+      derivePrincipal(db.database, { sessionId: ws.sessionId, source: deliverySource(deliveryId) });
+    expect((await derive(inThread.deliveryId)).thread).toBe("1700000000.000100");
+    expect((await derive(topLevel.deliveryId)).thread).toBe(`m-${topLevel.messageId}`);
+  });
+
+  it("thread is null for Feishu, bot or system authors, and non-delivery principals", async () => {
+    const feishu = await seedWorkspace("feishu");
+    const f = await seedDelivery(feishu, { threadKey: "t-1" });
+    expect(
+      (await derivePrincipal(db.database, { sessionId: feishu.sessionId, source: deliverySource(f.deliveryId) }))
+        .thread,
+    ).toBeNull();
+    const ws = await seedWorkspace();
+    const bot = await seedDelivery(ws, { authorKind: "bot", threadKey: "t-1" });
+    const botPrincipal = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: deliverySource(bot.deliveryId),
+    });
+    expect(botPrincipal.kind).toBe("unknown");
+    expect(botPrincipal.thread).toBeNull();
+    const validation = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: { kind: "validation", validationRunId: randomUUID() },
+    });
+    expect(validation.thread).toBeNull();
+  });
+
+  it("thread of a batch turn is the root delivery's, like channel", async () => {
+    const ws = await seedWorkspace();
+    const root = await seedDelivery(ws, { threadKey: "root-thread" });
+    await seedDelivery(ws, { steerTarget: root.deliveryId, threadKey: "other-thread" });
+    const principal = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: deliverySource(root.deliveryId),
+    });
+    expect(principal.kind).toBe("human");
+    expect(principal.thread).toBe("root-thread");
   });
 
   it("shared_channel is null for Feishu, whatever the context holds", async () => {
@@ -272,6 +319,7 @@ describe("derivePrincipal", () => {
       schedule_id: scheduleId,
       via_session: null,
       creator: { provider: "slack", team: "T-TEAM-1", user: "U-CREATOR" },
+      thread: null,
     });
   });
 
@@ -332,6 +380,7 @@ describe("derivePrincipal", () => {
       schedule_id: null,
       via_session: sourceSessionId,
       creator: null,
+      thread: null,
     });
   });
 
@@ -538,6 +587,7 @@ const PRINCIPAL: GatewayPrincipal = {
   schedule_id: null,
   via_session: null,
   creator: null,
+  thread: null,
 };
 
 function context(principal: GatewayPrincipal = PRINCIPAL) {
@@ -579,6 +629,26 @@ describe("GatewayPrincipalSigner", () => {
     );
     expect(headers["X-Opentag-Principal-Signature"]).toMatch(/^v1=[0-9a-f]{64}$/);
     expect(headers["X-Opentag-Principal-Key"]).toBe("ot-a");
+  });
+
+  it("the principal keeps its existing key order and ends with thread", () => {
+    const { headers } = signer().sign(context(), sha256(body));
+    const verdict = verify(headers, body, { keys, nowMs: NOW_MS });
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) return;
+    expect(Object.keys(verdict.statement.principal as object)).toEqual([
+      "kind",
+      "provider",
+      "team",
+      "user",
+      "channel",
+      "shared_channel",
+      "attention",
+      "schedule_id",
+      "via_session",
+      "creator",
+      "thread",
+    ]);
   });
 
   it("iat equals the timestamp header", () => {
