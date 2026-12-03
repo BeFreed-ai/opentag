@@ -153,6 +153,7 @@ describe("derivePrincipal", () => {
       via_session: null,
       creator: null,
       thread: `m-${messageId}`,
+      schedule_prompt_sha256: null,
     });
   });
 
@@ -320,7 +321,60 @@ describe("derivePrincipal", () => {
       via_session: null,
       creator: { provider: "slack", team: "T-TEAM-1", user: "U-CREATOR" },
       thread: null,
+      schedule_prompt_sha256: createHash("sha256").update("do it").digest("hex"),
     });
+  });
+
+  const hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+  const scheduledPrincipal = async (ws: { sessionId: string }, prompt: string, extra: object = {}) => {
+    const messageId = await seedSessionMessage(ws, {
+      scheduledOrigin: origin(randomUUID()),
+      content: prompt,
+      contentHash: hex(prompt),
+      ...extra,
+    });
+    return derivePrincipal(db.database, { sessionId: ws.sessionId, source: { kind: "session-message", messageId } });
+  };
+
+  it("schedule_prompt_sha256 is the sha256 of the dispatched prompt; another prompt gives another hash", async () => {
+    const ws = await seedWorkspace();
+    const a = await scheduledPrincipal(ws, "Pause ad set 1 if CPA > 5");
+    const b = await scheduledPrincipal(ws, "Pause ad set 1 if CPA > 50");
+    expect(a.schedule_prompt_sha256).toBe(hex("Pause ad set 1 if CPA > 5"));
+    expect(b.schedule_prompt_sha256).toBe(hex("Pause ad set 1 if CPA > 50"));
+    expect(a.schedule_prompt_sha256).not.toBe(b.schedule_prompt_sha256);
+    expect(a.schedule_prompt_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("two runs of one unchanged prompt (e.g. across pause/resume) carry the same hash", async () => {
+    const ws = await seedWorkspace();
+    const first = await scheduledPrincipal(ws, "same prompt");
+    const second = await scheduledPrincipal(ws, "same prompt");
+    expect(second.schedule_prompt_sha256).toBe(first.schedule_prompt_sha256);
+  });
+
+  it("schedule_prompt_sha256 is null for human, agent, system and unknown principals", async () => {
+    const ws = await seedWorkspace();
+    const human = await seedDelivery(ws, {});
+    const humanPrincipal = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: deliverySource(human.deliveryId),
+    });
+    expect(humanPrincipal.kind).toBe("human");
+    expect(humanPrincipal.schedule_prompt_sha256).toBeNull();
+    const agentMessage = await seedSessionMessage(ws, { sourceSessionId: ws.sessionId });
+    const agentPrincipal = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: { kind: "session-message", messageId: agentMessage },
+    });
+    expect(agentPrincipal.kind).toBe("agent");
+    expect(agentPrincipal.schedule_prompt_sha256).toBeNull();
+    const unknown = await derivePrincipal(db.database, {
+      sessionId: ws.sessionId,
+      source: { kind: "session-message", messageId: randomUUID() },
+    });
+    expect(unknown.kind).toBe("unknown");
+    expect(unknown.schedule_prompt_sha256).toBeNull();
   });
 
   it("scheduled without a task source: creator is null", async () => {
@@ -381,6 +435,7 @@ describe("derivePrincipal", () => {
       via_session: sourceSessionId,
       creator: null,
       thread: null,
+      schedule_prompt_sha256: null,
     });
   });
 
@@ -588,6 +643,7 @@ const PRINCIPAL: GatewayPrincipal = {
   via_session: null,
   creator: null,
   thread: null,
+  schedule_prompt_sha256: null,
 };
 
 function context(principal: GatewayPrincipal = PRINCIPAL) {
@@ -648,7 +704,26 @@ describe("GatewayPrincipalSigner", () => {
       "via_session",
       "creator",
       "thread",
+      "schedule_prompt_sha256",
     ]);
+  });
+
+  it("the signature covers schedule_prompt_sha256: tampering with it breaks verification", () => {
+    const scheduled: GatewayPrincipal = {
+      ...PRINCIPAL,
+      kind: "scheduled",
+      schedule_id: "s-1",
+      schedule_prompt_sha256: "a".repeat(64),
+    };
+    const { headers } = signer().sign(context(scheduled), sha256(body));
+    const ok = verify(headers, body, { keys, nowMs: NOW_MS });
+    expect(ok.ok).toBe(true);
+    if (!ok.ok) return;
+    expect((ok.statement.principal as GatewayPrincipal).schedule_prompt_sha256).toBe("a".repeat(64));
+    const statement = JSON.parse(Buffer.from(headers["X-Opentag-Principal"] as string, "base64url").toString("utf8"));
+    statement.principal.schedule_prompt_sha256 = "b".repeat(64);
+    const forged = { ...headers, "X-Opentag-Principal": Buffer.from(JSON.stringify(statement)).toString("base64url") };
+    expect(verify(forged, body, { keys, nowMs: NOW_MS }).ok).toBe(false);
   });
 
   it("iat equals the timestamp header", () => {

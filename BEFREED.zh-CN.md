@@ -47,6 +47,8 @@ S2 复用上游代码处理所有规则：`ScheduleService.createForAgent` 校�
 
 `principal.thread`（S4，`0.1.5-befreed.9` 之后新增）：`string | null`，永远是 `principal` 对象的最后一个键，所以已有键的顺序和签名串格式都不变。对 Slack 上的 `human` 主体，它是"回复触发消息应当挂在其下的线程根 `ts`"：触发消息在线程里时取根 delivery 的消息 `thread_key`（即它的 `thread_ts`），否则取该消息自己的 `ts`（即 `external_message_id`），这样回复会在它下面开一个线程。其他主体（定时、agent、系统、unknown、飞书）一律为 `null`。和 `channel` 一样，只取该回合的根 delivery。**兼容性：** 要求主体键集合必须与固定清单完全相等的验证方，会拒绝多出这个键的声明，所以必须先部署验证方（把 `thread` 作为可选键接受），再部署本服务器。
 
+`principal.schedule_prompt_sha256`（S4，`0.1.5-befreed.10` 之后新增）：`string | null`，现在是 `principal` 对象的最后一个键（在 `thread` 之后），所以已有键的顺序和签名串格式都不变。对 `scheduled` 主体，它是该次运行所派发的提示词原文的小写十六进制 sha256：即该 session 消息的 `content_hash`，由调度器在认领该次触发时写入（`sha256(schedule.prompt)`），所以是**这一次运行**的提示词，之后不会再从定时任务里重新读取。其他主体一律为 `null`。它和 `schedule_id` 一样在签名覆盖的主体之内。暂停/恢复不改提示词，所以哈希不变；提示词一改哈希就变，验证方可据此在指令变更的瞬间让长期授权失效。**兼容性：** 要求主体键集合必须与固定清单完全相等的验证方会拒绝多出这个键的声明（该键总是存在，所以影响每一次回合，不只是定时回合），所以必须先部署验证方（把 `schedule_prompt_sha256` 作为可选键接受），再部署本服务器。
+
 密钥：`OPENTAG_GATEWAY_PRINCIPAL_KEYS`（JSON 对象，密钥 id 对应密钥；每个密钥至少 32 字节，按其 UTF-8 字节使用；密钥 id 为 1-64 个 `A-Za-z0-9_-` 字符）和 `OPENTAG_GATEWAY_PRINCIPAL_KEY_ID`（用哪个 id 签名）。两个都不设表示没有密钥：服务器照常启动，对标记服务器的每次调用都以固定错误失败（失败即关闭），不会向上游发任何东西，也绝不会不签名发送。只设了一半或格式错误会让服务器在启动时停止。轮换方式：两边都加上新密钥，切换 `KEY_ID`，再在验证方删除旧密钥。
 
 每次网关 `tools/call` 写一行结构化日志（`MCP_GATEWAY_TOOL_CALL`）：account、agent、execution、call id、服务器名、工具名、结果、耗时、主体类型、是否已签名。绝不含请求头、密钥、工具参数，也不含主体的用户、团队或频道 id。

@@ -84,6 +84,12 @@ export interface GatewayPrincipal {
    * Always the last key of the statement's principal, so the existing keys keep their order.
    */
   thread: string | null;
+  /**
+   * Scheduled turns only: the lowercase hex sha256 of the exact prompt text this run's message was dispatched
+   * with (the scheduler's `content_hash`, written when the occurrence was claimed, not re-read from the schedule
+   * later). `null` for every other principal. Always the last key of the statement's principal.
+   */
+  schedule_prompt_sha256: string | null;
 }
 
 function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
@@ -99,6 +105,7 @@ function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
     via_session: null,
     creator: null,
     thread: null,
+    schedule_prompt_sha256: null,
   };
 }
 
@@ -253,6 +260,7 @@ async function derive(
       .select({
         sourceSessionId: sessionMessages.sourceSessionId,
         scheduledOrigin: sessionMessages.scheduledOrigin,
+        contentHash: sessionMessages.contentHash,
         userTaskSource: sessionMessages.userTaskSource,
       })
       .from(sessionMessages)
@@ -263,6 +271,7 @@ async function derive(
       return {
         ...emptyPrincipal("scheduled"),
         schedule_id: message.scheduledOrigin.scheduleId,
+        schedule_prompt_sha256: message.contentHash,
         creator: await deriveCreator(database, message.userTaskSource),
       };
     }
