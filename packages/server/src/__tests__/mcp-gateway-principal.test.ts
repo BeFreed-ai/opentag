@@ -41,6 +41,7 @@ const PRINCIPAL: GatewayPrincipal = {
   schedule_id: null,
   via_session: null,
   creator: null,
+  thread: null,
 };
 const SECRET_ARGUMENT = "ARGUMENT-VALUE-MUST-NOT-BE-LOGGED";
 

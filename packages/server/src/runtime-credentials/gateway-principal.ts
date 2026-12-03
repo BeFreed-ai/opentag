@@ -78,6 +78,12 @@ export interface GatewayPrincipal {
   schedule_id: string | null;
   via_session: string | null;
   creator: GatewayPrincipalIdentity | null;
+  /**
+   * Slack only, human turns only: the thread root ts a reply to the triggering message belongs under
+   * (the message's `thread_ts` when it is in a thread, else its own ts). `null` for every other principal.
+   * Always the last key of the statement's principal, so the existing keys keep their order.
+   */
+  thread: string | null;
 }
 
 function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
@@ -92,6 +98,7 @@ function emptyPrincipal(kind: GatewayPrincipalKind): GatewayPrincipal {
     schedule_id: null,
     via_session: null,
     creator: null,
+    thread: null,
   };
 }
 
@@ -144,6 +151,8 @@ const TURN_COLUMNS = {
   authorKind: imMessages.authorKind,
   authorExternalId: imMessages.authorExternalId,
   channelId: imMessages.channelId,
+  externalMessageId: imMessages.externalMessageId,
+  threadKey: imMessages.threadKey,
   providerContext: imMessages.providerContext,
   bindingId: imBindings.id,
   provider: imBindings.provider,
@@ -227,6 +236,8 @@ async function deriveTurnPrincipal(
     provider,
     team: root.teamId ?? null,
     user: root.authorExternalId,
+    // The root delivery's message decides, like `channel`; Slack's message id is its ts.
+    thread: provider === "slack" ? (root.threadKey ?? root.externalMessageId) : null,
   };
 }
 
